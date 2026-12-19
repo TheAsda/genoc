@@ -5,6 +5,7 @@ import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
 import { generateOutput } from '../../src/generator/client-generator.js';
+import { renderContracts } from '../../src/generator/contracts-generator.js';
 import { loadFromFile } from '../../src/parser/spec-reader.js';
 import type { GeneratorConfig } from '../../src/types/client.js';
 import type { OpenAPIDocument } from '../../src/types/openapi.js';
@@ -238,6 +239,25 @@ describe('Discriminator concrete-base integration', () => {
     it('produces contracts identical to the non-self-mapped family', () => {
       expect(output.contracts).toBe(unselfMapped.contracts);
     });
+
+    it.each(['oneOf', 'anyOf'])(
+      'keeps a self-mapped %s out of the base and its allOf child (#95)',
+      async (keyword) => {
+        const doc = structuredClone(output.doc);
+        const schemas = doc.components!.schemas!;
+        schemas.Entity = {
+          ...schemas.Entity,
+          [keyword]: [
+            { $ref: '#/components/schemas/Entity' },
+            { $ref: '#/components/schemas/EntityDetails' },
+          ],
+        };
+
+        const contracts = renderContracts(analyzeFixture(doc));
+        await compileAssertionFile(contracts, 'union-assertions.ts', ENTITY_PAYLOAD_ASSERTIONS);
+        expect(contracts).toBe(output.contracts);
+      }
+    );
 
     it('generated contracts and client compile with tsc --strict --noEmit', async () => {
       await compileGenerated(output);
