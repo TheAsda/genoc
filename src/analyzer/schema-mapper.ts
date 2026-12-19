@@ -114,6 +114,29 @@ function spineForEntry(entry: DiscriminatorVariantEntry): SpineContext {
 }
 
 /**
+ * A self-mapped union base is a concrete member of {Base}Variant. Its
+ * referenced alternatives already live in that union and can point back to
+ * the base through allOf (#95). Keep inline constraints on the base, with
+ * the named definition supplying the discriminator literal exactly once.
+ */
+function variantDefinition(
+  schema: SchemaObject,
+  entry: DiscriminatorVariantEntry | undefined
+): SchemaObject {
+  if (!entry?.isBaseMember || !entry.isUnion) return schema;
+
+  if (!schema.oneOf?.some(isRefObject) && !schema.anyOf?.some(isRefObject)) return schema;
+
+  return {
+    type: 'object',
+    ...schema,
+    discriminator: undefined,
+    oneOf: schema.oneOf?.filter((member) => !isRefObject(member)),
+    anyOf: schema.anyOf?.filter((member) => !isRefObject(member)),
+  };
+}
+
+/**
  * A variant's own declared discriminant on the discriminator property:
  * `const` first, then a single-value `enum` (D3). Multi-value enums and
  * absent props yield nothing.
@@ -216,7 +239,8 @@ export class SchemaMapper {
     if (this.discriminatorRegistry && name !== undefined) {
       const entry = this.discriminatorRegistry.byName.get(name);
       const spine = entry ? spineForEntry(entry) : undefined;
-      const result = this.mapInternal(schema, name, context, visited, 0, spine);
+      const definition = variantDefinition(schema, entry);
+      const result = this.mapInternal(definition, name, context, visited, 0, spine);
       if (entry) {
         return this.appendDiscriminatorLiteral(result, entry.propertyName, entry.literalValue);
       }
@@ -542,14 +566,16 @@ export class SchemaMapper {
     indent: number
   ): TypeMappingResult {
     const resolved = this.tryResolveRef(entry.refStr);
-    if (entry.isNamed && !entry.isUnion && !entry.isNullable && this.isObjectIshSchema(resolved)) {
+    if (!resolved) return { tsType: entry.typeName, imports: [entry.typeName] };
+
+    // Use the same shape as the named definition, including for inline fallback.
+    const schema = variantDefinition(resolved, entry);
+    const isUnion = Boolean(schema.oneOf?.length || schema.anyOf?.length);
+    if (entry.isNamed && !isUnion && !entry.isNullable && this.isObjectIshSchema(schema)) {
       const key = `'${escapeStringLiteral(entry.propertyName)}'`;
       return { tsType: `Omit<${entry.typeName}, ${key}>`, imports: [entry.typeName] };
     }
-    if (resolved) {
-      return this.mapInternal(resolved, undefined, context, visited, indent, spineForEntry(entry));
-    }
-    return { tsType: entry.typeName, imports: [entry.typeName] };
+    return this.mapInternal(schema, undefined, context, visited, indent, spineForEntry(entry));
   }
 
   /** Normalize a `#/components/schemas/…` ref to its canonically-encoded form (`a/b` ↔ `a~1b`). */

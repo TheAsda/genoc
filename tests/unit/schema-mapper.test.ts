@@ -2132,6 +2132,53 @@ describe('SchemaMapper', () => {
       expect(beta.tsType).not.toContain('Loop0Variant');
     });
 
+    it('maps a self-mapped union with no base fields as a concrete variant (#95)', () => {
+      const circle = '#/components/schemas/Circle';
+      const square = '#/components/schemas/Square';
+      const { mapper, schemas } = buildProductionFixture({
+        Circle: {
+          oneOf: [{ $ref: circle }, { $ref: square }],
+          discriminator: { propertyName: 'shape', mapping: { round: circle, box: square } },
+        },
+        Square: { allOf: [{ $ref: circle }] },
+      });
+
+      const base = mapper.mapSchema(schemas.Circle!, 'Circle');
+      expect(base.imports).toEqual([]);
+      expect(base.tsType).toBe("{} & { shape: 'round' }");
+      expect(mapper.mapSchema(schemas.Square!, 'Square').tsType).toBe(
+        "Omit<Circle, 'shape'> & { shape: 'box' }"
+      );
+      expect(mapper.mapSchema({ $ref: circle }).tsType).toBe('CircleVariant');
+    });
+
+    it('preserves inline fields on a self-mapped union base and its child (#95)', () => {
+      const circle = '#/components/schemas/Circle';
+      const square = '#/components/schemas/Square';
+      const { mapper, schemas } = buildProductionFixture({
+        Circle: {
+          anyOf: [
+            { $ref: circle },
+            { $ref: square },
+            {
+              type: 'object',
+              required: ['radius'],
+              properties: { shape: { enum: ['round'] }, radius: { type: 'number' } },
+            },
+          ],
+          discriminator: { propertyName: 'shape', mapping: { round: circle, box: square } },
+        },
+        Square: { allOf: [{ $ref: circle }] },
+      });
+
+      const base = mapper.mapSchema(schemas.Circle!, 'Circle');
+      expect(base.imports).toEqual([]);
+      expect(base.tsType).toBe("{\n  radius: number;\n} & { shape: 'round' }");
+      expect(mapper.mapSchema(schemas.Square!, 'Square').tsType).toBe(
+        "{\n  radius: number;\n} & { shape: 'box' }"
+      );
+    });
+
     it('T10d: spine $ref to a oneOf-union target falls back to inline expansion without the literal', () => {
       const uniSchemas: Record<string, SchemaObject> = {
         Uni0: {
