@@ -133,6 +133,19 @@ export function getErrorType(op: AnalyzedOperation): string {
 export interface StatusErrorName {
   status: string;
   name: string;
+  /** First concrete status of an OpenAPI range such as 4XX. */
+  rangeStart?: number;
+}
+
+/** Keep the discriminated union and the runtime decorator's codes in sync.
+ * Explicit statuses take precedence over ranges in the same operation. */
+export function errorStatusCodes(error: StatusErrorName, errors: StatusErrorName[]): number[] {
+  const start = error.rangeStart;
+  if (start === undefined) return [Number(error.status)];
+  const explicit = new Set(errors.map((e) => e.status));
+  return Array.from({ length: 100 }, (_, i) => start + i).filter(
+    (code) => !explicit.has(String(code))
+  );
 }
 
 /**
@@ -165,6 +178,7 @@ export function operationEmissions(op: AnalyzedOperation): OperationEmissions {
   const statusErrors = errorResponses.map((r) => ({
     status: r.statusCode,
     name: `${prefix}Error${r.statusCode}`,
+    rangeStart: /^[1-5]XX$/.test(r.statusCode) ? Number(r.statusCode[0]) * 100 : undefined,
   }));
 
   return {

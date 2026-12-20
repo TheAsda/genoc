@@ -10,13 +10,14 @@ import { DEFAULT_RUNTIME_IMPORT_PATH, makeHeader } from '../utils/generator-help
 import {
   clientImportedNames,
   clientValueImports,
+  errorStatusCodes,
   getErrorType,
   getSuccessType,
   operationEmissions,
 } from '../utils/operation-naming.js';
-import { escapeStringLiteral } from '../utils/string.js';
+import { escapeStringLiteral, isPropertyIdentifier } from '../utils/string.js';
 import { renderContracts } from './contracts-generator.js';
-import { generateMethod } from './method-generator.js';
+import { generateMethod, pathParameterBindings } from './method-generator.js';
 
 function collectImportTypes(operations: AnalyzedOperation[]): string[] {
   const types = new Set<string>();
@@ -64,25 +65,39 @@ function buildSecurityExpression(
   return `[${alternatives.join(', ')}]`;
 }
 
+function needsHeaderSerialization(op: FinishedOperation): boolean {
+  return op.headerParams.some((param) => param.finishedType !== 'string');
+}
+
 function buildClientMethodBody(
   op: FinishedOperation,
+  bindings: Map<string, string>,
   schemeConsts: Map<string, SecuritySchemeTypeDeclaration>
 ): string {
   const successType = getSuccessType(op);
   const emissions = operationEmissions(op);
+  const successes = op.responses.filter((r) => r.isSuccess);
+  const allowsStream = successes.some((r) => r.isBinary);
+  const requiresStream = allowsStream && successes.every((r) => r.isBinary);
 
-  let urlTemplate = op.path;
-  for (const param of op.pathParams) {
-    urlTemplate = urlTemplate.replace(
-      `{${param.name}}`,
-      `\${encodeURIComponent(String(${param.name}))}`
-    );
-  }
+  const urlTemplate = op.path.replace(/\{([^{}]+)\}|[\\`$]/g, (match, name: string | undefined) => {
+    if (name === undefined) return '\\' + match;
+    const binding = bindings.get(name);
+    return binding === undefined ? match : `\${encodeURIComponent(String(${binding}))}`;
+  });
 
   const urlExpr = `\`${urlTemplate}\``;
 
   const errorCheckLines: string[] = [];
+  // Numeric response keys precede range keys in Object.entries order.
   for (const statusError of emissions.statusErrors) {
+    const start = statusError.rangeStart;
+    if (start !== undefined) {
+      errorCheckLines.push(
+        `if (result.status >= ${start} && result.status < ${start + 100}) throw new ApiError(result.status, result.data as ${statusError.name}, result.message ?? \`Request failed with status \${result.status}\`);`
+      );
+      continue;
+    }
     errorCheckLines.push(
       `if (result.status === ${statusError.status}) throw new ApiError(${statusError.status}, result.data as ${statusError.name}, result.message ?? \`Request failed with status ${statusError.status}\`);`
     );
@@ -108,11 +123,11 @@ function buildClientMethodBody(
       block.push(`    ${check}`);
     }
     block.push('  }');
-    if (op.responses.some((r) => r.isSuccess && r.isBinary)) {
+    if (requiresStream) {
       block.push('  if (!(result instanceof StreamResponse)) {');
       block.push('    throw new RequesterFailError(new Error("Expected stream response"));');
       block.push('  }');
-    } else {
+    } else if (!allowsStream) {
       block.push('  if (result instanceof StreamResponse) {');
       block.push('    throw new RequesterFailError(new Error("Unexpected stream response"));');
       block.push('  }');
@@ -134,7 +149,7 @@ function buildClientMethodBody(
     opts.push('body');
   }
   if (op.headerParams.length > 0) {
-    opts.push('headers');
+    opts.push(needsHeaderSerialization(op) ? 'headers: serializeHeaders(headers)' : 'headers');
   }
 
   const securityExpression = buildSecurityExpression(op.securityRequirements, schemeConsts);
@@ -150,42 +165,43 @@ function buildClientMethodBody(
     const formDataLines: string[] = [];
     formDataLines.push('const formData = new FormData();');
     for (const prop of op.fileUploadProperties) {
-      const propName = prop.name;
+      const key = JSON.stringify(prop.name);
+      const value = isPropertyIdentifier(prop.name) ? `body.${prop.name}` : `body[${key}]`;
       if (prop.kind === 'file') {
         if (prop.required) {
-          formDataLines.push(
-            `formData.append("${propName}", body.${propName}.data, body.${propName}.filename);`
-          );
+          formDataLines.push(`formData.append(${key}, ${value}.data, ${value}.filename);`);
         } else {
           formDataLines.push(
-            `if (body.${propName} !== undefined) formData.append("${propName}", body.${propName}.data, body.${propName}.filename);`
+            `if (${value} !== undefined) formData.append(${key}, ${value}.data, ${value}.filename);`
           );
         }
       } else if (prop.kind === 'file-array') {
         formDataLines.push(
-          `if (body.${propName} !== undefined) { for (const file of body.${propName}) { formData.append("${propName}", file.data, file.filename); } }`
+          `if (${value} !== undefined) { for (const file of ${value}) { formData.append(${key}, file.data, file.filename); } }`
         );
       } else if (prop.kind === 'json-field') {
         // Non-string field (object/array/number/boolean…): FormData would
         // coerce it to "[object Object]", so serialize it as JSON.
         if (prop.required) {
-          formDataLines.push(`formData.append("${propName}", JSON.stringify(body.${propName}));`);
+          formDataLines.push(`formData.append(${key}, JSON.stringify(${value}));`);
         } else {
           formDataLines.push(
-            `if (body.${propName} !== undefined) formData.append("${propName}", JSON.stringify(body.${propName}));`
+            `if (${value} !== undefined) formData.append(${key}, JSON.stringify(${value}));`
           );
         }
+      } else if (prop.kind === 'mixed-field') {
+        formDataLines.push(
+          `if (${value} !== undefined && ${value} !== null) formData.append(${key}, typeof ${value} === "string" ? ${value} : JSON.stringify(${value}));`
+        );
       } else if (prop.kind === 'field-nullable') {
         // Nullable string field: append the string when present; `null` has
         // no FormData representation, so it is skipped (`string | null` does
         // not satisfy FormData's `string | Blob`).
         formDataLines.push(
-          `if (body.${propName} !== undefined && body.${propName} !== null) formData.append("${propName}", body.${propName});`
+          `if (${value} !== undefined && ${value} !== null) formData.append(${key}, ${value});`
         );
       } else {
-        formDataLines.push(
-          `if (body.${propName} !== undefined) formData.append("${propName}", body.${propName});`
-        );
+        formDataLines.push(`if (${value} !== undefined) formData.append(${key}, ${value});`);
       }
     }
     const bodyIdx = opts.indexOf('body');
@@ -201,7 +217,7 @@ function buildClientMethodBody(
     }
   }
 
-  if (op.responses.some((r) => r.isSuccess && r.isBinary)) {
+  if (requiresStream) {
     opts.push('expectStream: true');
   }
 
@@ -279,6 +295,16 @@ function buildClientFile(
   lines.push(`export { isDefinedError } from '${runtimeImportPath}';`);
   lines.push(`export type { Requester } from '${runtimeImportPath}';`);
 
+  if (operations.some(needsHeaderSerialization)) {
+    lines.push('');
+    lines.push('function serializeHeaders(headers: Record<string, unknown> | undefined) {');
+    lines.push('  if (headers === undefined) return undefined;');
+    lines.push('  return Object.fromEntries(Object.entries(headers)');
+    lines.push('    .filter(([, value]) => value !== undefined)');
+    lines.push('    .map(([key, value]) => [key, String(value)]));');
+    lines.push('}');
+  }
+
   const schemeConsts = new Map(securitySchemeTypes.map((scheme) => [scheme.schemeName, scheme]));
   const usedSchemes = collectUsedSchemeConsts(operations, securitySchemeTypes);
   if (usedSchemes.length > 0) {
@@ -303,7 +329,11 @@ function buildClientFile(
 
   for (let i = 0; i < operations.length; i++) {
     const op = operations[i];
-    const method = generateMethod(op);
+    const bindings = pathParameterBindings(
+      op,
+      usedSchemes.map((scheme) => scheme.constName)
+    );
+    const method = generateMethod(op, bindings);
 
     if (method.jsDoc) {
       const indentedJsDoc = method.jsDoc
@@ -313,7 +343,7 @@ function buildClientFile(
       lines.push(indentedJsDoc);
     }
 
-    const body = buildClientMethodBody(op, schemeConsts);
+    const body = buildClientMethodBody(op, bindings, schemeConsts);
 
     const sig = method.signature;
     const firstParen = sig.indexOf('(');
@@ -324,7 +354,9 @@ function buildClientFile(
     const errorType = getErrorType(op);
 
     const emissions = operationEmissions(op);
-    const errorCodes = emissions.statusErrors.map((statusError) => statusError.status);
+    const errorCodes = emissions.statusErrors.flatMap((e) =>
+      errorStatusCodes(e, emissions.statusErrors)
+    );
     const errorCodeArray =
       errorCodes.length > 0 ? `[${errorCodes.join(', ')}] as const` : '[] as const';
 

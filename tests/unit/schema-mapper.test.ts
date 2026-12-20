@@ -1078,6 +1078,23 @@ describe('SchemaMapper', () => {
       expect(result.tsType).toBe('({\n  a?: string;\n} & {\n  b?: number;\n}) | null');
     });
 
+    it('preserves all alternatives and imports in type arrays without duplicating number', () => {
+      const result = mapper.mapSchema({
+        type: ['null', 'integer', 'string', 'number', 'array', 'boolean'],
+        items: { $ref: '#/components/schemas/Item' },
+      });
+      expect(result.tsType).toBe('number | string | Item[] | boolean | null');
+      expect(result.imports).toEqual(['Item']);
+    });
+
+    it('escapes quoted property names in object alternatives', () => {
+      const result = mapper.mapSchema({
+        type: ['object', 'null'],
+        properties: { 'item-"label"': { type: 'string' } },
+      });
+      expect(result.tsType).toBe('{\n  "item-\\"label\\""?: string;\n} | null');
+    });
+
     it('handles type array with only null', () => {
       const result = mapper.mapSchema({
         type: ['null'],

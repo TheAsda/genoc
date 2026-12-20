@@ -44,7 +44,7 @@ export type ObjectType = {
 export type NullType = string | null;
 
 /** Type array */
-export type TypeArray = string;
+export type TypeArray = string | number;
 
 /** AllOf schema */
 export type AllOfSchema = string & number;
@@ -2353,7 +2353,7 @@ export type ObjectType = {
 export type NullType = string | null;
 
 /** Type array */
-export type TypeArray = string;
+export type TypeArray = string | number;
 
 /** AllOf schema */
 export type AllOfSchema = string & number;

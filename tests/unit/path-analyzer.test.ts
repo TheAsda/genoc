@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { analyzePaths } from '../../src/analyzer/path-analyzer.js';
+import { analyzePaths, schemaContainsBinary } from '../../src/analyzer/path-analyzer.js';
 import { RefResolver } from '../../src/parser/ref-resolver.js';
 import type {
   ComponentsObject,
@@ -13,6 +13,31 @@ import operationsSpec from '../fixtures/operations-spec.json' with { type: 'json
 function makeResolver(doc: OpenAPIDocument) {
   return new RefResolver(doc);
 }
+
+it('finishes scanning recursive form fields through a 3.1 alias with siblings', () => {
+  const child = { $ref: '#/components/schemas/Child' };
+  const resolver = new RefResolver(
+    {
+      openapi: '3.1.0',
+      info: { title: 'Recursive', version: '1' },
+      paths: {},
+      components: {
+        schemas: {
+          Child: { $ref: '#/components/schemas/Node', description: 'Nested node' },
+          Node: {
+            type: 'object',
+            properties: {
+              child,
+              file: { type: 'string', format: 'binary' },
+            },
+          },
+        },
+      },
+    },
+    { preserveRefSiblings: true }
+  );
+  expect(schemaContainsBinary(child, resolver)).toBe(true);
+});
 
 describe('analyzePaths', () => {
   const doc = operationsSpec as unknown as OpenAPIDocument;

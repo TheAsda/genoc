@@ -9,7 +9,12 @@ import type { GeneratedMethod } from '../types/client.js';
  */
 type MethodOperation = AnalyzedOperation & Partial<Pick<FinishedOperation, 'securityRequirements'>>;
 import { sanitizeJsDocText } from '../utils/generator-helpers.js';
-import { getSuccessType, operationEmissions } from '../utils/operation-naming.js';
+import {
+  getSuccessType,
+  operationEmissions,
+  RUNTIME_CLASS_NAMES,
+} from '../utils/operation-naming.js';
+import { isPropertyIdentifier, isReservedWord } from '../utils/string.js';
 
 type ParamSpec = { name: string; type: string; isOptional: boolean };
 
@@ -35,7 +40,47 @@ function renderParams(specs: ParamSpec[]): string {
     .join(', ');
 }
 
-function buildParameters(op: AnalyzedOperation): string {
+/** Keep wire names separate from bindings in the generated method's scope. */
+export function pathParameterBindings(
+  op: AnalyzedOperation,
+  schemeNames: string[] = []
+): Map<string, string> {
+  const used = new Set([
+    ...RUNTIME_CLASS_NAMES,
+    ...schemeNames,
+    'query',
+    'body',
+    'headers',
+    'requester',
+    'result',
+    'formData',
+    'FormData',
+    'JSON',
+    'Object',
+    'String',
+    'encodeURIComponent',
+    'Error',
+    'arguments',
+    'eval',
+    'package',
+    'serializeHeaders',
+  ]);
+  const bindings = new Map<string, string>();
+  let next = 1;
+  for (const { name } of op.pathParams) {
+    let binding = name;
+    if (!isPropertyIdentifier(name) || isReservedWord(name) || used.has(name)) {
+      do {
+        binding = `pathParam${next++}`;
+      } while (used.has(binding));
+    }
+    used.add(binding);
+    bindings.set(name, binding);
+  }
+  return bindings;
+}
+
+function buildParameters(op: AnalyzedOperation, bindings: Map<string, string>): string {
   const emissions = operationEmissions(op);
   const specs: ParamSpec[] = [];
 
@@ -48,7 +93,7 @@ function buildParameters(op: AnalyzedOperation): string {
     // already `string` the union is skipped, and string-literal unions
     // deliberately widen to `string` (flexibility over strictness here).
     specs.push({
-      name: param.name,
+      name: bindings.get(param.name)!,
       type: finished === 'string' ? 'string' : `${finished} | string`,
       isOptional: false,
     });
@@ -77,7 +122,7 @@ function buildParameters(op: AnalyzedOperation): string {
   return renderParams(specs);
 }
 
-function buildJsDoc(op: MethodOperation): string {
+function buildJsDoc(op: MethodOperation, bindings: Map<string, string>): string {
   const lines: string[] = [];
 
   if (op.summary) {
@@ -110,7 +155,8 @@ function buildJsDoc(op: MethodOperation): string {
       lines.push(' *');
     }
     for (const param of paramsWithDescriptions) {
-      lines.push(` * @param ${param.name} — ${param.description}`);
+      const name = param.in === 'path' ? bindings.get(param.name) : param.name;
+      lines.push(` * @param ${name} — ${param.description}`);
     }
   }
 
@@ -193,10 +239,13 @@ function renderSecuritySummary(
  * @param op - The analyzed operation
  * @returns Generated method with name, JSDoc, and signature
  */
-export function generateMethod(op: MethodOperation): GeneratedMethod {
-  const params = buildParameters(op);
+export function generateMethod(
+  op: MethodOperation,
+  bindings = pathParameterBindings(op)
+): GeneratedMethod {
+  const params = buildParameters(op, bindings);
   const successType = getSuccessType(op);
-  const jsDoc = buildJsDoc(op);
+  const jsDoc = buildJsDoc(op, bindings);
 
   const signature = `${op.methodName}(${params}): Promise<${successType}>`;
 

@@ -5,9 +5,9 @@ import { ApiError, DefaultApiError, UnspecifiedApiError } from './errors.js';
  * The property carries the method's error codes and is used by
  * `isDefinedError` for type narrowing.
  */
-export function decorateWithErrors<T, E>(
+export function decorateWithErrors<T extends (...args: never[]) => unknown, E>(
   item: T,
-  runtimeErrors: unknown
+  runtimeErrors: readonly number[]
 ): T & { __definedErrors: E } {
   Object.defineProperty(item, '__definedErrors', {
     value: runtimeErrors,
@@ -26,10 +26,13 @@ export function decorateWithErrors<T, E>(
  */
 export function isDefinedError<E extends ApiError<number, unknown>>(
   err: unknown,
-  _fn: { __definedErrors: E }
+  fn: { __definedErrors: E }
 ): err is E {
   if (err instanceof UnspecifiedApiError) return false;
   if (err instanceof DefaultApiError) return false;
   if (!(err instanceof ApiError)) return false;
-  return true;
+  // The generic property carries the error union at compile time. At runtime
+  // the decorator stores the method's declared status codes there.
+  const { __definedErrors: codes } = fn;
+  return Array.isArray(codes) && codes.includes(err.status);
 }

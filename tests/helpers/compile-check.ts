@@ -65,11 +65,17 @@ function formatDiagnostic(diagnostic: ts.Diagnostic): string {
  * --moduleResolution NodeNext --target ES2022 --skipLibCheck` spawns used.
  * Throws with formatted diagnostics when the files do not compile.
  */
-export function expectFilesCompile(entryFiles: string[]): void {
-  const program = ts.createProgram(entryFiles, COMPILER_OPTIONS, getSharedHost());
-  const errors = ts
-    .getPreEmitDiagnostics(program)
-    .filter((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error);
+export function expectFilesCompile(entryFiles: string[], { emit = false } = {}): void {
+  const program = ts.createProgram(
+    entryFiles,
+    { ...COMPILER_OPTIONS, noEmit: !emit },
+    getSharedHost()
+  );
+  const diagnostics = ts.getPreEmitDiagnostics(program);
+  const errors = diagnostics.filter(
+    (diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error
+  );
+  if (emit && errors.length === 0) errors.push(...program.emit().diagnostics);
   if (errors.length > 0) {
     const details = errors.map(formatDiagnostic).join('\n');
     throw new Error(`Type-check failed for ${entryFiles.join(', ')}:\n${details}`);

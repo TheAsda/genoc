@@ -259,7 +259,7 @@ describe('string utilities', () => {
     it('should handle strings with newlines in various functions', () => {
       expect(indent('line1\nline2', 1)).toBe('  line1\n  line2');
       expect(sanitizeIdentifier('line\nwith\nnewlines')).toBe('line_with_newlines');
-      expect(quoteKey('line\nwith\nnewlines')).toBe('"line\nwith\nnewlines"');
+      expect(quoteKey('line\nwith\nnewlines')).toBe('"line\\nwith\\nnewlines"');
     });
   });
 });

@@ -31,8 +31,8 @@ export interface AnalyzedParameter {
   deprecated?: boolean;
   example?: unknown;
   /**
-   * Finished (real-mapper) TS type text for the method signature — set by
-   * `analyze()` for path params, the only params rendered as flat args.
+   * Finished TS type text for a path argument or a header property. Used
+   * for the method signature and to decide when headers need serialization.
    */
   finishedType?: string;
 }
@@ -130,12 +130,11 @@ function containsBinary(
   resolver: RefResolver,
   visited: Set<SchemaObject>
 ): boolean {
-  if (!schema) return false;
+  // Track the input node. Merging $ref siblings can produce a fresh object
+  // on every visit to the same recursive field.
+  if (!schema || visited.has(schema)) return false;
+  visited.add(schema);
   const resolved = resolver.resolveSchema(schema);
-  // Cycle guard on resolved object identity (a self-referencing $ref chain
-  // would otherwise recurse forever; schema-mapper uses the same pattern).
-  if (visited.has(resolved)) return false;
-  visited.add(resolved);
 
   if (resolved.format === 'binary') return true;
 
@@ -180,11 +179,10 @@ export function collectFormProperties(
   required: Set<string> = new Set(),
   visited: Set<SchemaObject> = new Set()
 ): { properties: Map<string, SchemaObject | ReferenceObject>; required: Set<string> } {
-  if (!schema) return { properties, required };
+  // As in containsBinary, only the original node has stable identity.
+  if (!schema || visited.has(schema)) return { properties, required };
+  visited.add(schema);
   const resolved = resolver.resolveSchema(schema);
-  // Cycle guard on resolved identity (same pattern as containsBinary above).
-  if (visited.has(resolved)) return { properties, required };
-  visited.add(resolved);
 
   // allOf members come first, mirroring the mapper's `A & B` member order.
   for (const member of resolved.allOf ?? []) {
