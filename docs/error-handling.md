@@ -11,6 +11,11 @@ project.
 - **`RequesterFailError`**: wraps unexpected failures in your `Requester`
 - **`isDefinedError(err, client.method)`**: type guard that narrows to the method's defined error union
 
+An exact status such as `404` takes precedence over a range such as `4XX`.
+Both count as defined errors for that method. A `default` response only
+handles unmatched statuses. The guard checks the status against the chosen
+method's declarations and does not validate the response body.
+
 ```typescript
 import { isDefinedError } from 'genoc/runtime';
 

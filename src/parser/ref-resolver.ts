@@ -18,19 +18,7 @@ export class RefResolver {
   resolve<T>(ref: ReferenceObject | T): T {
     const obj = ref as Record<string, unknown>;
     if (obj !== null && typeof obj === 'object' && '$ref' in obj) {
-      const resolved = this.resolveRef(obj.$ref as string) as Record<string, unknown>;
-      if (this.preserveRefSiblings) {
-        const siblings: Record<string, unknown> = {};
-        for (const [key, value] of Object.entries(obj)) {
-          if (key !== '$ref') {
-            siblings[key] = value;
-          }
-        }
-        if (Object.keys(siblings).length > 0) {
-          return { ...resolved, ...siblings } as T;
-        }
-      }
-      return resolved as T;
+      return this.withSiblings(this.resolveRef(obj.$ref as string), obj) as T;
     }
     return ref as T;
   }
@@ -50,31 +38,13 @@ export class RefResolver {
    * Returns a SchemaObject (never a reference).
    */
   resolveSchema(schema: SchemaObject | ReferenceObject): SchemaObject {
-    const obj = schema as Record<string, unknown>;
-    if (obj !== null && typeof obj === 'object' && '$ref' in obj) {
-      let resolved = this.resolveRef(obj.$ref as string) as SchemaObject;
+    return this.resolve<SchemaObject>(schema);
+  }
 
-      if (this.preserveRefSiblings) {
-        const siblings: Record<string, unknown> = {};
-        for (const [key, value] of Object.entries(obj)) {
-          if (key !== '$ref') {
-            siblings[key] = value;
-          }
-        }
-        if (Object.keys(siblings).length > 0) {
-          resolved = {
-            ...(resolved as Record<string, unknown>),
-            ...siblings,
-          } as SchemaObject;
-        }
-      }
-
-      if (resolved !== null && typeof resolved === 'object' && '$ref' in resolved) {
-        return this.resolveSchema(resolved);
-      }
-      return resolved;
-    }
-    return schema as SchemaObject;
+  private withSiblings(target: unknown, reference: Record<string, unknown>): unknown {
+    if (!this.preserveRefSiblings) return target;
+    const { $ref: _ref, ...siblings } = reference;
+    return Object.keys(siblings).length ? { ...(target as object), ...siblings } : target;
   }
 
   private resolveRefInternal(refString: string, resolving: Set<string>, depth: number): unknown {
@@ -136,7 +106,8 @@ export class RefResolver {
       '$ref' in (current as Record<string, unknown>)
     ) {
       const chainedRef = (current as Record<string, unknown>).$ref as string;
-      return this.resolveRefInternal(chainedRef, new Set(resolving), depth + 1);
+      const target = this.resolveRefInternal(chainedRef, resolving, depth + 1);
+      return this.withSiblings(target, current as Record<string, unknown>);
     }
 
     return current;

@@ -16,8 +16,12 @@ import {
   sanitizeTypeName,
   toPascalCase,
 } from '../utils/generator-helpers.js';
-import { operationEmissions, RESERVED_TYPE_NAMES } from '../utils/operation-naming.js';
-import { escapeStringLiteral } from '../utils/string.js';
+import {
+  errorStatusCodes,
+  operationEmissions,
+  RESERVED_TYPE_NAMES,
+} from '../utils/operation-naming.js';
+import { escapeStringLiteral, quoteKey } from '../utils/string.js';
 import { buildDiscriminatorRegistry, renameAwareTypeName } from './discriminator-registry.js';
 import {
   analyzePathsDetailed,
@@ -138,8 +142,9 @@ function buildParamTypeBody(params: AnalyzedParameter[], mapper: SchemaMapper): 
   for (const param of params) {
     const paramSchema = defaultedParamSchema(param);
     const result = mapper.mapSchema(paramSchema);
+    if (param.in === 'header') param.finishedType = result.tsType;
     const optional = param.required ? '' : '?';
-    const key = /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(param.name) ? param.name : `"${param.name}"`;
+    const key = quoteKey(param.name);
     const jsDoc = buildParamPropertyJsDoc(param, paramSchema);
     if (jsDoc !== '') {
       lines.push(...indentJsDocBlock(jsDoc));
@@ -403,7 +408,7 @@ function analyzeServers(servers: ServerObject[] | undefined): ServerTypeDeclarat
       if (jsDoc) {
         props.push(jsDoc);
       }
-      props.push(`  ${varName}: ${tsType};`);
+      props.push(`  ${quoteKey(varName)}: ${tsType};`);
     }
 
     entries.push({
@@ -510,14 +515,18 @@ function buildFormBodyPlan(
       const typeList = Array.isArray(resolved.type) ? resolved.type : undefined;
       const isStringType = resolved.type === 'string' || typeList?.includes('string') === true;
       const isNullable = resolved.nullable === true || typeList?.includes('null') === true;
-      kind = !isStringType ? 'json-field' : isNullable ? 'field-nullable' : 'field';
+      if (isStringType && typeList?.some((type) => type !== 'string' && type !== 'null')) {
+        kind = 'mixed-field';
+      } else {
+        kind = !isStringType ? 'json-field' : isNullable ? 'field-nullable' : 'field';
+      }
     }
     facts.push({ name, required: requiredSet.has(name), kind });
     const jsDoc = buildTypeJsDoc(resolved);
     if (jsDoc !== '') {
       propLines.push(...indentJsDocBlock(jsDoc));
     }
-    propLines.push(`${INDENT_UNIT}${name}${optional}: ${tsType};`);
+    propLines.push(`${INDENT_UNIT}${quoteKey(name)}${optional}: ${tsType};`);
   }
   return {
     facts,
@@ -546,14 +555,35 @@ export function analyze(doc: OpenAPIDocument, opts: AnalyzeOptions = {}): Analyz
   const strategy = opts.strategy ?? 'path-based';
   const warn = opts.warnSink ?? writeWarning;
 
+  const { operations: analyzedOperations, requestBodySchemas } = analyzePathsDetailed(
+    doc,
+    resolver,
+    strategy
+  );
+  const securitySchemeTypes = analyzeSecuritySchemes(doc.components?.securitySchemes, resolver);
+  const serverTypes = analyzeServers(doc.servers);
+
+  // Reserve exactly the names this document emits before mapping any $ref.
+  const reserved = new Set(RESERVED_TYPE_NAMES);
+  for (const { name } of securitySchemeTypes) reserved.add(name);
+  if (securitySchemeTypes.length > 1) reserved.add('SecuritySchemes');
+  for (const { name } of serverTypes) reserved.add(name);
+  for (const op of analyzedOperations) {
+    const { statusErrors, ...types } = operationEmissions(op);
+    for (const name of Object.values(types)) {
+      if (name !== undefined) reserved.add(name);
+    }
+    for (const { name } of statusErrors) reserved.add(name);
+  }
+
   const schemaNameList = doc.components?.schemas ? Object.keys(doc.components.schemas) : [];
-  const renameMap = buildSchemaRenameMap(schemaNameList, RESERVED_TYPE_NAMES);
+  const renameMap = buildSchemaRenameMap(schemaNameList, reserved);
 
   for (const [original, renamed] of renameMap) {
     // TODO: Replace with structured logging solution
     // oxlint-disable-next-line no-console
     console.warn(
-      `Warning: Schema "${original}" collides with a built-in type or another schema and was renamed to "${renamed}".`
+      `Warning: Schema "${original}" collides with another generated type and was renamed to "${renamed}".`
     );
   }
 
@@ -588,12 +618,6 @@ export function analyze(doc: OpenAPIDocument, opts: AnalyzeOptions = {}): Analyz
     discriminatorRegistry,
     effectiveVersion: opts?.effectiveVersion,
   });
-
-  const { operations: analyzedOperations, requestBodySchemas } = analyzePathsDetailed(
-    doc,
-    resolver,
-    strategy
-  );
 
   // Whole-body `$ref` multipart bodies reuse the referenced component type
   // instead of emitting a flattened copy beside it: the component's own
@@ -874,7 +898,10 @@ export function analyze(doc: OpenAPIDocument, opts: AnalyzeOptions = {}): Analyz
 
     // Error union
     if (emissions.errorsUnion) {
-      const unionParts = emissions.statusErrors.map((e) => `ApiError<${e.status}, ${e.name}>`);
+      const unionParts = emissions.statusErrors.map((e) => {
+        const statuses = errorStatusCodes(e, emissions.statusErrors).join(' | ') || 'never';
+        return `ApiError<${statuses}, ${e.name}>`;
+      });
       opLines.push(`export type ${emissions.errorsUnion} = ${unionParts.join(' | ')};`);
     }
 
@@ -950,9 +977,6 @@ export function analyze(doc: OpenAPIDocument, opts: AnalyzeOptions = {}): Analyz
   // Branded types snapshot after every mapSchema call has run, mirroring the
   // pre-refactor read position at the end of generateContracts.
   const brandedTypes: BrandedTypeDeclaration[] = Array.from(mapper.getBrandedTypes().values());
-
-  const securitySchemeTypes = analyzeSecuritySchemes(doc.components?.securitySchemes, resolver);
-  const serverTypes = analyzeServers(doc.servers);
 
   return {
     specVersion: doc.openapi,

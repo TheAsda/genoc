@@ -77,7 +77,7 @@ via the `--runtime-import-path` flag or the `runtimeImportPath` config-file key.
 
 ## Binary and file responses
 
-When your spec defines binary responses (such as `format: binary`,
+When all successful responses are binary (such as `format: binary`,
 `application/octet-stream`, or `image/*`), the generated client sends
 `expectStream: true` in options. In that case, your `Requester` must return a
 `StreamResponse`:
@@ -94,6 +94,11 @@ if (options.expectStream === true) {
   );
 }
 ```
+
+If the operation also declares a non-binary success status, the client omits
+`expectStream`. Check the response status or content type in your requester.
+Return a `StreamResponse` for a file, the decoded value for JSON, or `undefined`
+for a success with no body.
 
 `StreamResponse` contains the following:
 

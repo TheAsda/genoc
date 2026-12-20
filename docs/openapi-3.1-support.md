@@ -55,7 +55,7 @@ and its support status.
 | path parameters   | ✅ Supported     | 4.8.12.1             | Required by default, maps to template variables in URL paths                                  |
 | query parameters  | ✅ Supported     | 4.8.12.1             | Maps to query string parameters with URL encoding                                             |
 | header parameters | ✅ Supported     | 4.8.12.1             | Maps to HTTP headers with proper capitalization                                               |
-| cookie parameters | ✅ Supported     | 4.8.12.1             | Maps to HTTP cookies with proper naming                                                       |
+| cookie parameters | ❌ Omitted       | 4.8.12.1             | Methods omit even required cookies. Supply them in your requester.                            |
 | required/optional | ✅ Supported     | 4.8.12               | Maps to required vs optional TypeScript parameters                                            |
 | style             | ⚠️ Partial       | 4.8.12.3             | `style` and `explode` values preserved in normalized spec, not processed in method generation |
 | explode           | ⚠️ Partial       | 4.8.12.3             | Preserved but not processed in URL serialization                                              |

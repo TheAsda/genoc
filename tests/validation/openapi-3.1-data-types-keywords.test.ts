@@ -162,7 +162,7 @@ describe('OpenAPI 3.1 — Data Types (3.1-#1-#8)', () => {
       expect(result).toMatchSnapshot();
     });
 
-    it('maps type: [string, number] to string (first non-null type used)', () => {
+    it('maps type: [string, number] to string | number', () => {
       const result = generateFromYaml(
         BASE_SPEC(`
       Multi:

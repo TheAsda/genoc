@@ -16,6 +16,35 @@ describe('RefResolver', () => {
   const resolver = new RefResolver(doc);
 
   describe('resolveRef', () => {
+    it('merges siblings at every hop in 3.1, with the outermost value winning', () => {
+      const chained = {
+        ...doc,
+        components: {
+          schemas: {
+            Base: { type: 'string', description: 'base' },
+            Alias: { $ref: '#/components/schemas/Base', description: 'middle', maxLength: 8 },
+          },
+        },
+      };
+      const alias = { $ref: '#/components/schemas/Alias' };
+      const modern = new RefResolver(chained, { preserveRefSiblings: true });
+      const outer = { ...alias, description: 'outer' };
+      expect(modern.resolve(alias)).toEqual({
+        type: 'string',
+        description: 'middle',
+        maxLength: 8,
+      });
+      expect(modern.resolveSchema(outer)).toEqual({
+        type: 'string',
+        description: 'outer',
+        maxLength: 8,
+      });
+      expect(new RefResolver(chained).resolveSchema(outer)).toEqual({
+        type: 'string',
+        description: 'base',
+      });
+    });
+
     it('resolves a simple $ref to User schema', () => {
       const result = resolver.resolveRef('#/components/schemas/User') as Record<string, unknown>;
       expect(result).toBeDefined();

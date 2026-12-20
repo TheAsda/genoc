@@ -404,26 +404,23 @@ export class SchemaMapper {
     }
 
     if (Array.isArray(s.type)) {
-      const nonNull = s.type.filter((t) => t !== 'null');
-      const hasNull = s.type.includes('null');
-      if (nonNull.length === 0) {
-        return { tsType: 'null', imports: [] };
+      const types = new Set<string>();
+      const imports = new Set<string>();
+      for (const type of s.type) {
+        if (type === 'null') continue;
+        const result = this.mapInternal(
+          { ...s, type, nullable: false },
+          name,
+          context,
+          new Set(visited),
+          indent,
+          spine
+        );
+        types.add(result.tsType);
+        for (const imported of result.imports) imports.add(imported);
       }
-      const baseResult = this.mapInternal(
-        { ...s, type: nonNull[0] } as SchemaObject,
-        name,
-        context,
-        new Set(visited),
-        indent,
-        spine
-      );
-      if (hasNull) {
-        return {
-          tsType: `${baseResult.tsType} | null`,
-          imports: baseResult.imports,
-        };
-      }
-      return baseResult;
+      if (s.type.includes('null') || s.nullable || types.size === 0) types.add('null');
+      return { tsType: [...types].join(' | '), imports: [...imports] };
     }
 
     switch (s.type) {

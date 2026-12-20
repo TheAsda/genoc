@@ -186,22 +186,16 @@ export function escapeStringLiteral(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
+/** A wire name can be used unquoted as a property even if it is a keyword. */
+export function isPropertyIdentifier(key: string): boolean {
+  return /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(key);
+}
+
 /**
  * Quote a key if needed for TypeScript object literals
  * @param key The key to potentially quote
  * @returns Quoted key if needed, original key otherwise
  */
 export function quoteKey(key: string): string {
-  if (!key) return '""';
-
-  // Check if the key needs quoting
-  const needsQuoting =
-    isReservedWord(key) ||
-    /[^a-zA-Z0-9_$]/.test(key) ||
-    key.startsWith(' ') ||
-    key.endsWith(' ') ||
-    key === '' ||
-    /^\d/.test(key);
-
-  return needsQuoting ? `"${key}"` : key;
+  return isPropertyIdentifier(key) && !isReservedWord(key) ? key : JSON.stringify(key);
 }
