@@ -30,7 +30,7 @@ Update snapshots: `npx vitest run --update` (or `-u`).
 ## Architecture (codegen pipeline)
 
 ```
-spec-reader → version detection → validation → ref-resolver → analyzer (analyze() → AnalyzedSpec)
+spec-reader → version detection → optional transform → validation → ref-resolver → analyzer (analyze() → AnalyzedSpec)
                                                                                      ↓
                                                contracts-generator ←────────────────┘   (renderers read AnalyzedSpec
                                                client-generator ←── method-generator     only — never the raw spec)
@@ -56,13 +56,15 @@ spec-reader → version detection → validation → ref-resolver → analyzer (
 
 ### Entry points
 
-- **CLI**: `src/cli/` — 4-file structure using `@stricli/core`:
+- **CLI**: `src/cli/` uses `@stricli/core`.
   - `app.ts` — Command definition (`buildCommand` + `buildApplication`), typed flags, lazy loader
   - `impl.ts` — Lazy-loaded implementation using `this.process.stdout.write()` (not `console.log`); drives `src/pipeline.ts`'s `generateFullOutput`
+  - `transform.ts` — Runs a selected client's trusted local module after version detection and before validation. TypeScript loads `jiti` on demand.
   - `index.ts` — Thin entry point: shebang + `run(app, args, { process })` + `process.exit()`
   - `errors.ts` — `UserError` class for CLI-facing errors
   - Binary: `genoc [<spec>] [flags]` (optional positional spec arg, not `--input`)
-- **Runtime**: `src/runtime/` — published as the `genoc/runtime` package export (the only export; the package root exports nothing and there is no programmatic API). Generated code imports `Requester`, response/error classes, and `isDefinedError` from here.
+- **Runtime** — Generated code imports `Requester`, response/error classes, and `isDefinedError` from `genoc/runtime` (`src/runtime/`).
+- **Transforms** — `genoc/transform` (`src/transform.ts`) exports `defineTransform` and the `Transform` and `TransformDocument` types for user scripts. The package root exports nothing.
 
 ### CLI flags
 
@@ -74,10 +76,11 @@ spec-reader → version detection → validation → ref-resolver → analyzer (
 | `--strict-version`       | `true`          | Warn if `--spec-version` mismatches detected version; config file value applies when the flag is omitted |
 | `--runtime-import-path`  | `genoc/runtime` | Module specifier generated code imports runtime classes from                                             |
 | `--proxy`                | (none)          | HTTP(S) proxy URL for fetching specs; overrides HTTP_PROXY/HTTPS_PROXY env vars                          |
+| `--transform`            | (none)          | Local .ts, .mts or .mjs script override, relative to CWD. Requires `--project` with a clients map.       |
 | `--config`               | (none)          | Path to `.genocrc.yml` / `.genocrc.json`; skips discovery                                                |
 | `--project`              | (none)          | Run only the named client from a multi-client config                                                     |
 
-Config files: `.genocrc.yml` (not `.genocrc.yaml`) and `.genocrc.json`, discovered per-directory then upward to the git boundary; `--config <path>` skips discovery. Relative `input`/`outputDir` resolve against the config file's directory. See `docs/configuration.md` for shapes, precedence, and conflict rules.
+Config files: `.genocrc.yml` (not `.genocrc.yaml`) and `.genocrc.json`, discovered per-directory then upward to the git boundary; `--config <path>` skips discovery. Relative `input`, `outputDir` and `transform` paths resolve against the config file's directory. Discovered configs can run trusted local scripts automatically. See `docs/configuration.md` for shapes, precedence, and conflict rules.
 
 ## ESM module system
 
@@ -139,4 +142,4 @@ Discriminated families (from the discriminator registry in `AnalyzedSpec`): each
 
 ## Dependencies
 
-Runtime: `yaml` (parsing), `@stricli/core` (CLI framework). Optional peer: `undici` (proxy support, `^6.13.0 || ^7 || ^8`). Dev: `typescript`, `vitest`, `oxlint`, `oxfmt`.
+The CLI uses `yaml` for parsing, `@stricli/core` for flags, `lilconfig` and `zod` for configuration, and `jiti` for TypeScript transforms. The optional peer `undici` (`^6.13.0 || ^7 || ^8`) provides proxy support. Development tools include `typescript`, `vitest`, `oxlint` and `oxfmt`.

@@ -8,6 +8,7 @@ import { isUrl } from '../utils/url.js';
 import { parseConfig } from './config-schema.js';
 import type { ClientEntry, FlatConfig, ParsedConfig } from './config-schema.js';
 import { UserError } from './errors.js';
+import { resolveTransformPath } from './transform.js';
 
 const SEARCH_PLACES = ['.genocrc.yml', '.genocrc.json'];
 const SUPPORTED_EXTENSIONS = ['.yml', '.json'];
@@ -102,6 +103,9 @@ function resolveConfigPaths(config: ParsedConfig, configDir: string): ParsedConf
         input: resolvePathValue(entry.input, configDir),
         outputDir: resolvePathValue(entry.outputDir, configDir),
       };
+      if (entry.transform !== undefined) {
+        clients[name].transform = resolveTransformPath(entry.transform, configDir);
+      }
     }
     return { clients };
   }
@@ -112,6 +116,9 @@ function resolveConfigPaths(config: ParsedConfig, configDir: string): ParsedConf
   }
   if (flat.outputDir !== undefined) {
     flat.outputDir = resolvePathValue(flat.outputDir, configDir);
+  }
+  if (flat.transform !== undefined) {
+    flat.transform = resolveTransformPath(flat.transform, configDir);
   }
   return flat;
 }

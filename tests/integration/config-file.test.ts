@@ -66,13 +66,13 @@ function expectGeneratedFiles(dir: string): void {
   }
 }
 
-describe('Config file end-to-end (real CLI process)', () => {
-  afterAll(() => {
-    for (const dir of tempDirs) {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+afterAll(() => {
+  for (const dir of tempDirs) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
+describe('Config file end-to-end (real CLI process)', () => {
   it('dist/cli/index.js exists (build before running this suite)', () => {
     expect(existsSync(CLI_ENTRY)).toBe(true);
   });
@@ -264,14 +264,256 @@ describe('Config file end-to-end (real CLI process)', () => {
     expect(existsSync(join(runDir, 'out'))).toBe(false);
   });
 
-  // Scenario 9 — import-graph guard: zod/lilconfig quarantined to the CLI subtree
-  it('dist/runtime contains no zod or lilconfig imports (published runtime stays clean)', () => {
+  // Scenario 9 — import-graph guard for CLI dependencies
+  it('keeps config and transform loaders out of the published runtime', () => {
     const runtimeDir = join(REPO_ROOT, 'dist', 'runtime');
     const files = readdirSync(runtimeDir).filter((file) => file.endsWith('.js'));
     expect(files.length).toBeGreaterThan(0);
     for (const file of files) {
       const bundle = readFileSync(join(runtimeDir, file), 'utf8');
-      expect(bundle.match(/zod|lilconfig/g) ?? []).toEqual([]);
+      expect(bundle.match(/zod|lilconfig|jiti/g) ?? []).toEqual([]);
     }
+  });
+});
+
+describe('Document transforms (real CLI process)', () => {
+  it('applies a config-relative TypeScript transform before validation and generation', () => {
+    const root = makeProject('transform');
+    const cwd = join(root, 'nested');
+    mkdirSync(cwd);
+    linkGenoc(root);
+    const input = join(root, 'export.json');
+    const broken = JSON.stringify({ openapi: '3.1.0', components: { schemas: {} } });
+    writeFileSync(input, broken);
+    writeConfig(root, { input: './export.json', outputDir: './out', transform: './fix #1.ts' });
+    const script = join(root, 'fix #1.ts');
+    writeFileSync(
+      script,
+      `
+      import { defineTransform } from 'genoc/transform';
+
+      export default defineTransform(async (doc, { warn }) => {
+        const title: string = 'Rules';
+        warn('Restored missing info');
+        doc.info = { title, version: '1' };
+        return {
+          ...doc,
+          components: { schemas: { Rule: { type: 'string' } } },
+        };
+      });
+    `
+    );
+
+    const result = runCli([], cwd);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain('Restored missing info');
+    expect(readFileSync(input, 'utf8')).toBe(broken);
+    expectGeneratedFiles(join(root, 'out'));
+    expect(readFileSync(join(root, 'out/contracts.ts'), 'utf8')).toContain(
+      'export type Rule = string'
+    );
+    expectFilesCompile([script, join(root, 'out/index.ts')]);
+  });
+
+  it('requires a single project for --transform and replaces its script from the working directory', () => {
+    const root = makeProject('override');
+    const cwd = join(root, 'nested');
+    mkdirSync(cwd);
+    copyFixtureIn(root, PETSTORE_30_FIXTURE, 'service.yaml');
+    writeConfig(
+      root,
+      {
+        clients: {
+          selected: { input: './service.yaml', outputDir: './selected', transform: './unused.ts' },
+          other: { input: './service.yaml', outputDir: './other', transform: './unused.ts' },
+        },
+      },
+      '.genocrc.json'
+    );
+    writeFileSync(join(root, 'unused.ts'), 'throw new Error("unexpected import");');
+    writeFileSync(
+      join(cwd, 'override.mts'),
+      `
+      import type { Transform } from 'genoc/transform';
+      const override: Transform = (doc, { warn }) => {
+        warn('Using the override');
+        return doc;
+      };
+      export default override;
+    `
+    );
+
+    const all = runCli(['--transform', './override.mts'], cwd);
+    expect(all.status).toBe(1);
+    expect(all.stderr).toContain('--project');
+    expect(existsSync(join(root, 'selected'))).toBe(false);
+
+    const one = runCli(['--project', 'selected', '--transform', './override.mts'], cwd);
+    expect(one.status, one.stderr).toBe(0);
+    expect(one.stderr).toContain('Using the override');
+    expectGeneratedFiles(join(root, 'selected'));
+    expect(existsSync(join(root, 'other'))).toBe(false);
+  });
+
+  it('keeps the previous client on a rejected transform and continues with fresh input', () => {
+    const root = makeProject('rejected');
+    copyFixtureIn(root, PETSTORE_31_FIXTURE, 'service.yaml');
+    mkdirSync(join(root, 'broken'));
+    writeFileSync(join(root, 'broken/client.ts'), 'previous client');
+    writeFileSync(
+      join(root, 'check #1.mjs'),
+      `
+      export default async (doc) => {
+        delete doc.info;
+        throw new Error('Expected a Rule schema');
+      };
+    `
+    );
+    writeConfig(root, {
+      clients: {
+        broken: { input: './service.yaml', outputDir: './broken', transform: './check #1.mjs' },
+        original: { input: './service.yaml', outputDir: './original' },
+      },
+    });
+
+    const result = runCli([], root);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('client "broken"');
+    expect(result.stderr).toContain('check #1.mjs');
+    expect(result.stderr).toContain('Expected a Rule schema');
+    expect(result.stderr).toContain('1/2 targets failed');
+    expect(readdirSync(join(root, 'broken'))).toEqual(['client.ts']);
+    expect(readFileSync(join(root, 'broken/client.ts'), 'utf8')).toBe('previous client');
+    expectGeneratedFiles(join(root, 'original'));
+  });
+
+  it.each([
+    ['export default {}', 'default function export'],
+    ['export default () => {}', 'return the OpenAPI document'],
+    ['export default () => []', 'return the OpenAPI document'],
+    ['export default doc => { doc.openapi = "3.1.1"; return doc }', 'document version'],
+    ['export default doc => ({ ...doc, swagger: "2.0" })', 'document version'],
+    ['export default doc => ({ ...doc, info: {} })', "must have a 'title' field"],
+  ])('rejects an invalid transform or document before writing (%s)', (source, error) => {
+    const root = makeProject('invalid-transform');
+    writeFileSync(join(root, 'fix.mjs'), source);
+    const result = runCli(
+      [PETSTORE_31_FIXTURE, '--transform', 'fix.mjs', '--output-dir', 'out'],
+      root
+    );
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(error);
+    expect(existsSync(join(root, 'out'))).toBe(false);
+  });
+
+  it.each(['https://example.org/fix.ts', 'file:///fix.mjs', 'fix.d.ts', 'fix.d.mts', 'fix.js'])(
+    'rejects unsupported transform paths before import (%s)',
+    (transform) => {
+      const root = makeProject('bad-path');
+      writeConfig(root, { input: PETSTORE_31_FIXTURE, outputDir: './out', transform });
+      const result = runCli([], root);
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('local .ts, .mts or .mjs');
+      expect(existsSync(join(root, 'out'))).toBe(false);
+    }
+  );
+
+  it('reports a missing transform by filename', () => {
+    const root = makeProject('missing');
+    const result = runCli(
+      [PETSTORE_31_FIXTURE, '--output-dir', 'out', '--transform', 'missing.ts'],
+      root
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('missing.ts');
+    expect(existsSync(join(root, 'out'))).toBe(false);
+  });
+
+  it('types synchronous and asynchronous callbacks through the public package export', () => {
+    expectFilesCompile([join(REPO_ROOT, 'tests/type-assertions/transform.ts')]);
+  });
+
+  it('repairs a shared request body before resolving references and matches a clean generation', () => {
+    const root = makeProject('uploads');
+    linkGenoc(root);
+    const original = join(REPO_ROOT, 'tests/fixtures/openapi-3.0-full.yaml');
+    const broken = readFileSync(original, 'utf8').replace(
+      'multipart/form-data',
+      'application/x-www-form-urlencoded'
+    );
+    writeFileSync(join(root, 'broken.yaml'), broken);
+    const script = join(root, 'uploads.mts');
+    writeFileSync(
+      script,
+      `
+      import type { Transform } from 'genoc/transform';
+      const fix: Transform = (doc) => {
+        const body = doc.components?.requestBodies?.MultipartBody;
+        if (!body || '$ref' in body || !body.content) throw new Error('Missing form');
+        const form = body.content['application/x-www-form-urlencoded'];
+        if (!form) throw new Error('Unexpected media type');
+        body.content = { 'multipart/form-data': form };
+        return doc;
+      };
+      export default fix;
+    `
+    );
+    writeConfig(
+      root,
+      {
+        clients: {
+          repaired: { input: './broken.yaml', outputDir: './repaired', transform: './uploads.mts' },
+          clean: { input: original, outputDir: './clean' },
+        },
+      },
+      '.genocrc.json'
+    );
+
+    const result = runCli([], root);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toBe('');
+    expectFilesCompile([script]);
+    expect(readFileSync(join(root, 'repaired/contracts.ts'), 'utf8')).toContain(
+      'file_field: FileInput'
+    );
+    for (const file of GENERATED_FILES) {
+      expect(readFileSync(join(root, 'repaired', file))).toEqual(
+        readFileSync(join(root, 'clean', file))
+      );
+    }
+  });
+
+  it('checks the input version before importing the transform and validates the result with the override', () => {
+    const root = makeProject('version');
+    writeFileSync(join(root, 'unsupported.json'), JSON.stringify({ openapi: '3.2.0' }));
+    writeFileSync(
+      join(root, 'fix.mjs'),
+      `
+      import { writeFileSync } from 'node:fs';
+      writeFileSync('imported', '');
+
+      export default (doc, { warn }) => {
+        warn('Running transform');
+        return doc;
+      };
+    `
+    );
+    const flags = ['--output-dir', 'out', '--transform', './fix.mjs', '--spec-version', '3.0'];
+    const unsupported = runCli(['unsupported.json', ...flags], root);
+    expect(unsupported.status).toBe(1);
+    expect(unsupported.stderr).toContain('OpenAPI 3.2 is not yet supported');
+    expect(existsSync(join(root, 'imported'))).toBe(false);
+
+    const mismatch = runCli([PETSTORE_31_FIXTURE, ...flags], root);
+    expect(mismatch.status).toBe(1);
+    expect(existsSync(join(root, 'imported'))).toBe(true);
+    expect(mismatch.stderr).toContain('Running transform');
+    expect(mismatch.stderr).toContain("OpenAPI version must start with '3.0'");
+    expect(existsSync(join(root, 'out'))).toBe(false);
   });
 });

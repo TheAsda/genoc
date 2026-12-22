@@ -162,7 +162,17 @@ describe('CLI Entry Point', () => {
     await run(app, ['--help'], context);
     expect(captured.stdout).toContain('--config');
     expect(captured.stdout).toContain('--project');
+    expect(captured.stdout).toContain('--transform');
     expect(captured.stdout).toMatchSnapshot();
+  });
+
+  it('resolves a --transform file relative to the command context', async () => {
+    const input = copyFixture('petstore.yaml');
+    writeFileSync(join(TEST_DIR, 'fix.mjs'), 'export default doc => doc');
+    const { context } = buildContext();
+    const error = await callImpl(context, baseFlags({ transform: 'fix.mjs' }), input);
+    expect(error).toBeUndefined();
+    expect(existsSync(join(OUTPUT_DIR, 'client.ts'))).toBe(true);
   });
 
   it('errors when spec positional, --output-dir, and config file are all missing', async () => {

@@ -7,10 +7,10 @@ import { UserError } from './errors.js';
  * Zod-based validation for the genoc config file (`.genocrc.yml` / `.genocrc.json`).
  *
  * Two mutually exclusive shapes:
- *  - flat (single client): the 7 generator option keys, all optional at the schema level
+ *  - flat (single client): generator option keys, all optional at the schema level
  *    (requiredness is positional: file config XOR CLI flags fill them in).
  *  - multi (multi client): ONLY a `clients` key at the root; each entry REQUIRES
- *    `input` + `outputDir`, with the 5 strategy options optional.
+ *    `input` + `outputDir`, with the other options optional.
  *
  * `requesterModuleName` is deliberately excluded — it is a dead field and must not
  * be advertised in the config file schema.
@@ -30,6 +30,7 @@ const FLAT_OPTION_KEYS = [
   'strictVersion',
   'runtimeImportPath',
   'proxy',
+  'transform',
 ] as const;
 
 const methodNameStrategySchema = z.enum(METHOD_NAME_STRATEGIES);
@@ -43,13 +44,14 @@ const baseOptionsSchema = z
     strictVersion: z.boolean().optional(),
     runtimeImportPath: z.string().optional(),
     proxy: z.string().optional(),
+    transform: z.string().min(1).optional(),
   })
   .strict();
 
-/** Flat (single client) config: the 7 option keys, all optional, nothing else allowed. */
+/** A single client can supply any subset of the options. */
 export const flatConfigSchema = baseOptionsSchema;
 
-/** One `clients` map entry: `input` + `outputDir` required, strategy options optional. */
+/** Each named client must supply `input` and `outputDir`. */
 const clientEntrySchema = baseOptionsSchema
   .extend({ input: z.string(), outputDir: z.string() })
   .strict();
