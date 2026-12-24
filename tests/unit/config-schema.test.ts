@@ -15,7 +15,7 @@ function expectUserError(fn: () => unknown): UserError {
 }
 
 describe('parseConfig — flat (single client) shape', () => {
-  it('should parse a config with all 7 flat keys', () => {
+  it('should parse a config with all flat keys', () => {
     const config = parseConfig({
       input: './openapi.yaml',
       outputDir: './src/api',
@@ -24,6 +24,7 @@ describe('parseConfig — flat (single client) shape', () => {
       strictVersion: false,
       runtimeImportPath: 'my-runtime',
       proxy: 'http://proxy.example.com:8080',
+      transform: './fix.ts',
     });
 
     expect(config).toEqual({
@@ -34,8 +35,17 @@ describe('parseConfig — flat (single client) shape', () => {
       strictVersion: false,
       runtimeImportPath: 'my-runtime',
       proxy: 'http://proxy.example.com:8080',
+      transform: './fix.ts',
     });
   });
+
+  it.each(['', false, ['./first.ts', './second.ts']])(
+    'rejects an invalid transform %j',
+    (transform) => {
+      const error = expectUserError(() => parseConfig({ transform }));
+      expect(error.message).toContain('transform');
+    }
+  );
 
   it('should parse a minimal flat subset (input + outputDir only)', () => {
     expect(parseConfig({ input: './a.yml', outputDir: './src/a' })).toEqual({

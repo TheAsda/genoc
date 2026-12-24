@@ -18,6 +18,17 @@ export interface VersionProfile {
   preserveRefSiblings: boolean;
 }
 
+/** Capture the original markers before a transform can mutate the input in place. */
+export function captureVersion(input: { openapi: string }) {
+  const { openapi } = input;
+  const swagger = 'swagger' in input ? input.swagger : undefined;
+  return (output: object): output is { openapi: string } =>
+    Object.hasOwn(output, 'openapi') &&
+    'openapi' in output &&
+    output.openapi === openapi &&
+    ('swagger' in output ? output.swagger : undefined) === swagger;
+}
+
 export function detectSpecVersion(rawSpec: unknown): string {
   if (typeof rawSpec !== 'object' || rawSpec === null || Array.isArray(rawSpec)) {
     throw new SpecViolationError('Invalid spec: must be a non-null object', 'document-root');

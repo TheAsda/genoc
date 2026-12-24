@@ -3,11 +3,13 @@ import type { CommandContext } from '@stricli/core';
 import { load } from '../parser/spec-reader.js';
 import { resolveVersion, validateSpec } from '../parser/version/index.js';
 import { generateFullOutput } from '../pipeline.js';
+import type { TransformDocument } from '../transform.js';
 import { assertValidProxyUrl } from '../utils/proxy.js';
 import type { AppFlags as Flags } from './app.js';
 import { loadConfigFile } from './config-loader.js';
 import type { FlatConfig } from './config-schema.js';
 import { UserError } from './errors.js';
+import { applyTransform, resolveTransformPath } from './transform.js';
 
 type GenerationTarget = {
   name: string;
@@ -18,6 +20,7 @@ type GenerationTarget = {
   strictVersion: boolean;
   runtimeImportPath?: string;
   proxy?: string;
+  transform?: string;
 };
 
 /**
@@ -38,16 +41,9 @@ const FLAG_DEFAULTS = {
   strictVersion: true,
 } as const;
 
-type MergeSource = {
-  outputDir?: string;
-  methodNameStrategy?: Flags['methodNameStrategy'];
-  specVersion?: string;
-  strictVersion?: boolean;
-  runtimeImportPath?: string;
-  proxy?: string;
-};
+type MergeSource = Partial<Omit<GenerationTarget, 'name' | 'input'>>;
 
-function mergeExplicitFlags(flags: Flags): MergeSource {
+function mergeExplicitFlags(flags: Flags, cwd: string): MergeSource {
   return {
     outputDir: flags.outputDir,
     methodNameStrategy:
@@ -58,6 +54,8 @@ function mergeExplicitFlags(flags: Flags): MergeSource {
     strictVersion: flags.strictVersion,
     runtimeImportPath: flags.runtimeImportPath,
     proxy: flags.proxy,
+    transform:
+      flags.transform === undefined ? undefined : resolveTransformPath(flags.transform, cwd),
   };
 }
 
@@ -84,6 +82,7 @@ function buildTarget(
     strictVersion: cli.strictVersion ?? file?.strictVersion ?? FLAG_DEFAULTS.strictVersion,
     runtimeImportPath: cli.runtimeImportPath ?? file?.runtimeImportPath,
     proxy: cli.proxy ?? file?.proxy,
+    transform: cli.transform ?? file?.transform,
   };
 }
 
@@ -111,11 +110,12 @@ async function resolveTargets(
   spec: string | undefined,
   context: CommandContext
 ): Promise<{ targets: GenerationTarget[]; configDriven: boolean }> {
+  const cwd = processCwd(context.process);
   const loaded = await loadConfigFile({
     explicitPath: flags.config,
-    searchDir: processCwd(context.process),
+    searchDir: cwd,
   });
-  const cli = mergeExplicitFlags(flags);
+  const cli = mergeExplicitFlags(flags, cwd);
 
   if (loaded !== null) {
     const { config, filepath } = loaded;
@@ -139,6 +139,9 @@ async function resolveTargets(
           targets: [buildTarget(flags.project, entry.input, cli, entry)],
           configDriven: true,
         };
+      }
+      if (cli.transform !== undefined) {
+        throw new UserError('--transform requires --project when using a clients map.');
       }
       if (cli.outputDir !== undefined) {
         throw new UserError(
@@ -209,7 +212,7 @@ async function runOneTarget(target: GenerationTarget, context: CommandContext): 
   }
 
   context.process.stdout.write(`Loading spec from ${target.input}...\n`);
-  const doc = await load(target.input, { proxy: target.proxy });
+  let doc: TransformDocument = await load(target.input, { proxy: target.proxy });
 
   const override = target.specVersion;
   if (override !== undefined && override !== '3.0' && override !== '3.1') {
@@ -229,6 +232,14 @@ async function runOneTarget(target: GenerationTarget, context: CommandContext): 
     context.process.stderr.write(
       `Warning: Specified version ${override} does not match detected version ${profile.detected}\n`
     );
+  }
+
+  if (target.transform !== undefined) {
+    const file = target.transform;
+    context.process.stdout.write(`Applying transform for ${target.name} from ${file}...\n`);
+    doc = await applyTransform(doc, file, (message) => {
+      context.process.stderr.write(`Warning: ${target.name} (${file}): ${message}\n`);
+    });
   }
 
   try {

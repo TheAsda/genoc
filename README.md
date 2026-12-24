@@ -30,7 +30,8 @@ npm install genoc
 Generated code imports from `genoc/runtime`, so `genoc` is a runtime
 dependency (not just `devDependencies`).
 
-Generate:
+Before running `genoc`, check the repository's `.genocrc.yml` or `.genocrc.json`.
+Discovered configs can run local scripts with your permissions.
 
 ```bash
 genoc ./path/to/spec.yaml --output-dir ./src/api
@@ -43,6 +44,10 @@ This creates three files in `./src/api`:
 - `index.ts`: barrel that re-exports both files, so you can import directly from the output directory
 
 The barrel means `import { createClient } from './index.js'` works too.
+
+If an export gets a field or upload format wrong, use a
+[TypeScript document transform](./docs/configuration.md#document-transforms) to correct it
+in memory.
 
 ## Usage
 

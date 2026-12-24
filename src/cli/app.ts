@@ -13,6 +13,7 @@ interface Flags {
   strictVersion?: boolean;
   runtimeImportPath?: string;
   proxy?: string;
+  transform?: string;
   config?: string;
   project?: string;
 }
@@ -59,6 +60,13 @@ const command = buildCommand<Flags, [string | undefined]>({
         brief: 'HTTP(S) proxy URL for fetching specs (overrides HTTP_PROXY/HTTPS_PROXY env vars)',
         optional: true,
         placeholder: 'url',
+      },
+      transform: {
+        kind: 'parsed',
+        parse: String,
+        brief: 'Run a trusted local .ts, .mts or .mjs file before validation (overrides config)',
+        optional: true,
+        placeholder: 'file',
       },
       config: {
         kind: 'parsed',
