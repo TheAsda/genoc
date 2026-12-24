@@ -1,5 +1,21 @@
 # genoc
 
+## 0.6.0
+
+### Minor Changes
+
+- 69abdd7: Add per-client OpenAPI document transforms. Set `transform` in `.genocrc.yml` or `.genocrc.json`, or pass `--transform` to run a local `.ts`, `.mts` or `.mjs` file before validation. Import `defineTransform` from `genoc/transform` for typed callbacks.
+
+  Discovered configs can now run local code automatically. Review the config and its scripts before running genoc in a new repository.
+
+### Patch Changes
+
+- da7a5a4: Fix generated clients for repeated path placeholders, parameter names that conflict with local variables, and schema names that collide with generated types. Preserve OpenAPI 3.1 type alternatives and intermediate `$ref` siblings, and escape property names in contracts and multipart requests.
+
+  Generated clients now serialize non-string headers, support error ranges such as `4XX`, and accept both binary and non-binary success statuses on the same operation. For mixed responses, requesters should inspect the status or content type to decide when to return a stream. The `isDefinedError` guard now checks the selected method's declared statuses.
+
+- fe2bdfc: Fix circular TypeScript aliases for discriminator bases that map to themselves and declare `oneOf` or `anyOf`. The generator previously expanded the union in both the base and its `allOf` children. Named alternatives now stay in `{Base}Variant`, and children inherit the base fields with their own discriminator value.
+
 ## 0.5.4
 
 ### Patch Changes
